@@ -159,7 +159,7 @@ function link() {
       } else if (stat) {
         notes.push(`backed up ${dest} to ${backup(dest, label)}`);
       }
-      fs.symlinkSync(src, dest, IS_WIN ? 'junction' : 'dir');
+      fs.symlinkSync(src, dest, 'dir');
       notes.push(`linked ${dest}`);
     }
     for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
@@ -205,7 +205,7 @@ function linkThemes() {
   } else if (stat) {
     notes.push(`backed up ${T3_THEMES} to ${backup(T3_THEMES, 't3')}`);
   }
-  fs.symlinkSync(THEMES, T3_THEMES, IS_WIN ? 'junction' : 'dir');
+  fs.symlinkSync(THEMES, T3_THEMES, 'dir');
   notes.push(`linked ${T3_THEMES}`);
   return notes;
 }
@@ -247,7 +247,7 @@ function linkZen() {
     notes.push(`backed up ${destChrome} to ${backup(destChrome, 'zen')}`);
   }
   if (!chromeLinked) {
-    fs.symlinkSync(ZEN_CHROME, destChrome, IS_WIN ? 'junction' : 'dir');
+    fs.symlinkSync(ZEN_CHROME, destChrome, 'dir');
     notes.push(`linked ${destChrome}`);
   }
   if (fs.existsSync(ZEN_USER_JS)) {
