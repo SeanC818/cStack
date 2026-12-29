@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import crypto from 'node:crypto';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -134,6 +135,102 @@ function backup(dir, label) {
   return dest;
 }
 
+const COPY_STAMP = '.cstack-copy';
+let linksWork = null;
+
+function canLink() {
+  if (linksWork !== null) return linksWork;
+  const src = path.join(STATE, 'link-probe');
+  const dest = path.join(STATE, 'link-probe-link');
+  fs.mkdirSync(src, { recursive: true });
+  try {
+    removeLink(dest);
+  } catch {}
+  try {
+    fs.symlinkSync(src, dest, IS_WIN ? 'junction' : 'dir');
+    fs.readdirSync(dest);
+    linksWork = true;
+  } catch {
+    linksWork = false;
+  }
+  try {
+    removeLink(dest);
+  } catch {}
+  return linksWork;
+}
+
+function treeHash(dir) {
+  const hash = crypto.createHash('sha1');
+  const walk = (d, rel) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (e.name === COPY_STAMP || e.name === '__pycache__') continue;
+      const p = path.join(d, e.name);
+      const r = `${rel}/${e.name}`;
+      if (e.isDirectory()) {
+        walk(p, r);
+      } else if (e.isFile()) {
+        hash.update(`${r}\0`);
+        hash.update(fs.readFileSync(p));
+        hash.update('\0');
+      }
+    }
+  };
+  walk(dir, '');
+  return hash.digest('hex');
+}
+
+const stampPath = (dest) => path.join(dest, COPY_STAMP);
+const isCopy = (dest) => fs.existsSync(stampPath(dest));
+
+function readStamp(dest) {
+  try {
+    return fs.readFileSync(stampPath(dest), 'utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+function inPlace(src, dest) {
+  if (canLink()) {
+    const real = realOrNull(dest);
+    return Boolean(real && samePath(real, realOrNull(src) ?? ''));
+  }
+  return readStamp(dest) === treeHash(src);
+}
+
+function place(src, dest, label) {
+  const notes = [];
+  let stat = null;
+  try {
+    stat = fs.lstatSync(dest);
+  } catch {}
+  if (canLink()) {
+    if (stat?.isSymbolicLink()) {
+      const real = realOrNull(dest);
+      if (real && samePath(real, realOrNull(src))) return notes;
+      removeLink(dest);
+    } else if (stat) {
+      notes.push(`backed up ${dest} to ${backup(dest, label)}`);
+    }
+    fs.symlinkSync(src, dest, IS_WIN ? 'junction' : 'dir');
+    notes.push(`linked ${dest}`);
+    return notes;
+  }
+  const want = treeHash(src);
+  if (stat?.isSymbolicLink()) {
+    removeLink(dest);
+  } else if (stat && isCopy(dest)) {
+    if (readStamp(dest) === want) return notes;
+    fs.rmSync(dest, { recursive: true, force: true });
+  } else if (stat) {
+    notes.push(`backed up ${dest} to ${backup(dest, label)}`);
+  }
+  fs.cpSync(src, dest, { recursive: true });
+  fs.writeFileSync(stampPath(dest), `${want}\n`);
+  notes.push(`copied ${dest}`);
+  return notes;
+}
+
 function skillNames() {
   return fs.readdirSync(SKILLS, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
 }
@@ -146,21 +243,7 @@ function link() {
     fs.mkdirSync(target, { recursive: true });
     const label = path.basename(path.dirname(target)).replace(/^\./, '');
     for (const name of names) {
-      const src = path.join(SKILLS, name);
-      const dest = path.join(target, name);
-      let stat = null;
-      try {
-        stat = fs.lstatSync(dest);
-      } catch {}
-      if (stat?.isSymbolicLink()) {
-        const real = realOrNull(dest);
-        if (real && samePath(real, realOrNull(src))) continue;
-        removeLink(dest);
-      } else if (stat) {
-        notes.push(`backed up ${dest} to ${backup(dest, label)}`);
-      }
-      fs.symlinkSync(src, dest, 'dir');
-      notes.push(`linked ${dest}`);
+      notes.push(...place(path.join(SKILLS, name), path.join(target, name), label));
     }
     for (const entry of fs.readdirSync(target, { withFileTypes: true })) {
       const dest = path.join(target, entry.name);
@@ -173,6 +256,9 @@ function link() {
         }
       } else if (stat.isDirectory() && retired.includes(entry.name)) {
         notes.push(`retired ${dest}, backed up to ${backup(dest, label)}`);
+      } else if (stat.isDirectory() && isCopy(dest) && !names.includes(entry.name)) {
+        fs.rmSync(dest, { recursive: true, force: true });
+        notes.push(`removed stale copy ${dest}`);
       }
     }
   }
@@ -188,25 +274,23 @@ function linkThemes() {
   try {
     stat = fs.lstatSync(T3_THEMES);
   } catch {}
-  if (stat?.isSymbolicLink()) {
-    const real = realOrNull(T3_THEMES);
-    if (real && samePath(real, realOrNull(THEMES))) return notes;
-    removeLink(T3_THEMES);
-  } else if (stat?.isDirectory()) {
-    // Keep themes already published on this machine: move them into the repo unless one there has the same id.
+  if (stat?.isDirectory() && !stat.isSymbolicLink()) {
+    const copy = isCopy(T3_THEMES);
+    const since = copy ? fs.statSync(stampPath(T3_THEMES)).mtimeMs : 0;
+    // Keep themes published on this machine: move new ones into the repo, and in copy mode also local edits.
     for (const name of fs.readdirSync(T3_THEMES)) {
       const src = path.join(T3_THEMES, name);
       const dest = path.join(THEMES, name);
-      if (!name.endsWith('.json') || !fs.lstatSync(src).isFile() || fs.existsSync(dest)) continue;
+      if (name === COPY_STAMP || !fs.lstatSync(src).isFile()) continue;
+      if (!copy && !name.endsWith('.json')) continue;
+      if (fs.existsSync(dest)) {
+        if (!copy || fs.statSync(src).mtimeMs <= since || fs.readFileSync(src).equals(fs.readFileSync(dest))) continue;
+      }
       fs.copyFileSync(src, dest);
       notes.push(`moved theme ${name} into the repo`);
     }
-    notes.push(`backed up ${T3_THEMES} to ${backup(T3_THEMES, 't3')}`);
-  } else if (stat) {
-    notes.push(`backed up ${T3_THEMES} to ${backup(T3_THEMES, 't3')}`);
   }
-  fs.symlinkSync(THEMES, T3_THEMES, 'dir');
-  notes.push(`linked ${T3_THEMES}`);
+  notes.push(...place(THEMES, T3_THEMES, 't3'));
   return notes;
 }
 
@@ -230,26 +314,7 @@ function linkZen() {
   const notes = [];
   const profile = findZenProfile();
   if (!profile || !fs.existsSync(ZEN_CHROME)) return notes;
-  const destChrome = path.join(profile, 'chrome');
-  let stat = null;
-  try {
-    stat = fs.lstatSync(destChrome);
-  } catch {}
-  let chromeLinked = false;
-  if (stat?.isSymbolicLink()) {
-    const real = realOrNull(destChrome);
-    if (real && samePath(real, realOrNull(ZEN_CHROME))) {
-      chromeLinked = true;
-    } else {
-      removeLink(destChrome);
-    }
-  } else if (stat) {
-    notes.push(`backed up ${destChrome} to ${backup(destChrome, 'zen')}`);
-  }
-  if (!chromeLinked) {
-    fs.symlinkSync(ZEN_CHROME, destChrome, 'dir');
-    notes.push(`linked ${destChrome}`);
-  }
+  notes.push(...place(ZEN_CHROME, path.join(profile, 'chrome'), 'zen'));
   if (fs.existsSync(ZEN_USER_JS)) {
     const destUserJs = path.join(profile, 'user.js');
     const want = fs.readFileSync(ZEN_USER_JS, 'utf8');
@@ -264,22 +329,18 @@ function linkZen() {
 
 function linkProblems() {
   const problems = [];
+  const how = canLink() ? 'linked to' : 'an up-to-date copy of';
   for (const target of TARGETS) {
     for (const name of skillNames()) {
       const dest = path.join(target, name);
-      const real = realOrNull(dest);
-      if (!real || !samePath(real, realOrNull(path.join(SKILLS, name)))) problems.push(`${dest} is not linked to the repo`);
+      if (!inPlace(path.join(SKILLS, name), dest)) problems.push(`${dest} is not ${how} the repo`);
     }
   }
-  if (fs.existsSync(T3_USERDATA)) {
-    const real = realOrNull(T3_THEMES);
-    if (!real || !samePath(real, realOrNull(THEMES) ?? '')) problems.push(`${T3_THEMES} is not linked to the repo`);
-  }
+  if (fs.existsSync(T3_USERDATA) && !inPlace(THEMES, T3_THEMES)) problems.push(`${T3_THEMES} is not ${how} the repo`);
   const zenProfile = findZenProfile();
   if (zenProfile && fs.existsSync(ZEN_CHROME)) {
     const destChrome = path.join(zenProfile, 'chrome');
-    const real = realOrNull(destChrome);
-    if (!real || !samePath(real, realOrNull(ZEN_CHROME) ?? '')) problems.push(`${destChrome} is not linked to the repo`);
+    if (!inPlace(ZEN_CHROME, destChrome)) problems.push(`${destChrome} is not ${how} the repo`);
   }
   return problems;
 }
@@ -407,6 +468,9 @@ function watch() {
     fs.watch(ROOT, { recursive: true }, (_event, file) => onEdit(file)).on('error', (e) => {
       setStatus('error', `file watch failed, run \`node sync.mjs --restart\`: ${e.message}`);
     });
+    if (!canLink() && fs.existsSync(T3_THEMES)) {
+      fs.watch(T3_THEMES, (_event, file) => file && file !== COPY_STAMP && onEdit(`t3 themes/${file}`)).on('error', () => {});
+    }
     setInterval(() => sync('poll'), PULL_MS);
     log(`watching ${ROOT} (pid ${process.pid})`);
   }
@@ -503,13 +567,24 @@ function instructionBlock() {
   const root = ROOT.split(path.sep).join('/');
   // Extra shared rules, edited as plain markdown in the repo.
   const extraFile = path.join(ROOT, 'instructions.md');
+  const skillsHow = canLink()
+    ? `Each
+one in \`~/.claude/skills\` and \`~/.codex/skills\` is a link into that folder, so
+editing a skill in either place edits the repo.`
+    : `This machine
+cannot follow folder links, so each one in \`~/.claude/skills\` and
+\`~/.codex/skills\` is a copy that the sync refreshes. Edit skills in the repo,
+never in those copies: edits there are overwritten.`;
+  const themesHow = canLink()
+    ? `\`~/.t3/userdata/themes\` is a link to \`${root}/themes\`, so a theme published
+with \`t3_theme_set\` is saved to the repo`
+    : `\`~/.t3/userdata/themes\` is a copy of \`${root}/themes\`; a theme published
+with \`t3_theme_set\` is copied back into the repo on the next sync`;
   const extra = fs.existsSync(extraFile) ? `\n${fs.readFileSync(extraFile, 'utf8').replace(/\r\n/g, '\n').trim()}\n` : '';
   return `${MARK_START}
 ## Skills sync (cStack)
 
-Personal skills live in \`${root}/skills\` (github.com/SeanC818/cStack). Each
-one in \`~/.claude/skills\` and \`~/.codex/skills\` is a link into that folder, so
-editing a skill in either place edits the repo. Create new skills in
+Personal skills live in \`${root}/skills\` (github.com/SeanC818/cStack). ${skillsHow} Create new skills in
 \`${root}/skills/<name>\`.
 
 A background watcher commits and pushes edits there, pulls edits made on other
@@ -520,8 +595,7 @@ reports any other problem, tell the user.
 
 ## T3 Code themes
 
-\`~/.t3/userdata/themes\` is a link to \`${root}/themes\`, so a theme published
-with \`t3_theme_set\` is saved to the repo and synced to the user's other
+${themesHow} and synced to the user's other
 machines, where it appears in T3 Code's Settings → Appearance. Reuse the
 theme's id when changing it, so the same file updates instead of a new theme.
 
