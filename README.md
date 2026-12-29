@@ -6,7 +6,7 @@ A collection of agent skills
 
 GitHub is the source of truth. Each machine has a clone, and every skill in
 `~/.claude/skills/` and `~/.codex/skills/` is a link into the clone's
-`skills/` folder (a directory junction on Windows, a symlink on macOS). Editing
+`skills/` folder (a directory junction on Windows, a symlink on macOS). On a Windows machine that blocks folder links, the sync copies skills and themes instead, and edits belong in the repo. Editing
 a skill in either place edits the repo.
 
 A background watcher on each machine:
