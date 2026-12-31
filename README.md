@@ -28,6 +28,18 @@ removed.
 | macOS | `~/projects/cStack` |
 | Windows | `C:\Users\<you>\cStack` |
 
+## Changing how agents respond
+
+| To change | Edit |
+|---|---|
+| Rules every agent follows on every task | `instructions.md` |
+| How agents prove their changes work | `skills/proof/SKILL.md` |
+| Steps for one kind of task | `skills/<name>/SKILL.md` |
+
+Open this repo as a T3 Code project and ask, or tell any agent on a synced
+machine "from now on, respond like X". Threads about agent behaviour share the
+**cStack** thread group (see `AGENTS.md`).
+
 ## T3 Code themes
 
 `themes/` holds T3 Code themes. On a machine with T3 Code installed, the sync
@@ -61,8 +73,8 @@ node cStack/sync.mjs --install
 `--install` links the skills, backing up any existing skill folder with the
 same name to `.state/backups/`. It maintains a marked section (including the
 shared rules in `instructions.md`) inside `~/.claude/CLAUDE.md`,
-`~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, and
-`~/.config/opencode/AGENTS.md` (when each tool's directory exists), and starts
+`~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`,
+`~/.config/opencode/AGENTS.md` and `~/.vibe/AGENTS.md` (when each tool's directory exists), and starts
 the watcher at login: a hidden Startup-folder launcher on Windows, a
 LaunchAgent on macOS. Re-run it after moving the clone.
 
@@ -87,6 +99,7 @@ check `git remote -v` and read `references/github.md` or
 
 | Skill | Say | What it does |
 |---|---|---|
+| `proof` | "prove it" (and every change) | Returns before/after screenshots, recordings or command output, and records how to get them per project. |
 | `full-stop` | "full stop" | Completes, validates, reviews, and prepares a PR for you to merge. |
 | `council` | "council" | Gets review from three models from different providers, and loops until they agree. |
 | `sol-loop` | "sol loop" | Reviews a change with GPT Sol in a loop until both agents agree. |

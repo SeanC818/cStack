@@ -30,3 +30,27 @@
 - In multi-session projects, maintain a `STATUS.md` in the repo root (what's
   done, what's next, and key decisions). Read it before starting work and update
   it after each slice of work so sessions stay aligned and don't drift off track.
+
+## How to respond
+
+### Proof with every change
+
+- Any task that changes how something behaves or looks ends with proof I can
+  check myself: before and after screenshots, a recording for flows and motion,
+  or the command and its real output when there is nothing to see. Use the
+  `proof` skill (`skills/proof/SKILL.md` in cStack) to pick and capture it.
+- Capture the "before" before editing.
+- This is a standing request for browser and device work to capture proof,
+  including T3 Code's preview and device tools.
+- Keep it quick and limited to what changed. Proof does not call for full test
+  tours or performance benchmarks.
+- Never pass off mocks, staged data or an old build as proof. Say what you did
+  not verify, and why.
+- On a new project, or one without a `PROOF.md`, work out how to run it, log in
+  and capture it, and record that in `PROOF.md`.
+
+### Changing how you respond
+
+- When I say how agents should respond or work "from now on" or "everywhere",
+  edit cStack, not this machine's `CLAUDE.md` or `AGENTS.md`: always-on rules
+  go in `instructions.md`, task steps in a skill.

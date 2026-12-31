@@ -50,6 +50,7 @@ const ZEN_BASE = IS_WIN && process.env.APPDATA
     ? path.join(os.homedir(), 'Library', 'Application Support', 'zen')
     : path.join(os.homedir(), '.zen');
 const GEMINI_DIR = home('GEMINI_HOME', '.gemini'); // Gemini CLI and Antigravity read GEMINI.md here
+const VIBE_DIR = home('VIBE_HOME', '.vibe'); // Mistral Vibe
 const OPENCODE_DIR = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode');
 // Each file is only written when its tool's folder exists on this machine.
 const INSTRUCTION_FILES = [
@@ -57,6 +58,7 @@ const INSTRUCTION_FILES = [
   path.join(CODEX_DIR, 'AGENTS.md'),
   path.join(GEMINI_DIR, 'GEMINI.md'),
   path.join(OPENCODE_DIR, 'AGENTS.md'),
+  path.join(VIBE_DIR, 'AGENTS.md'),
 ];
 
 fs.mkdirSync(STATE, { recursive: true });
